@@ -15,8 +15,10 @@ async function pages(name, args) {
   let after;
   do {
     const page = await call(name, { ...args, after });
-    rows.push(...(page.data ?? []));
+    if (!Array.isArray(page.data)) throw new Error('Expected a data array in the response');
+    rows.push(...page.data);
     after = page.paging?.next ? page.paging.cursors?.after : undefined;
+    if (page.paging?.next && !after) throw new Error('Cannot follow paging.next without paging.cursors.after');
   } while (after);
   return rows;
 }
@@ -38,7 +40,8 @@ async function allStatuses(edge, fields, limit) {
     try {
       for (const row of await pages('list', { edge, fields, limit, effective_status })) byId.set(row.id, row);
     } catch (error) {
-      summary.errors.push({ label: `${edge} ${effective_status ?? 'default'}`, error: error.message });
+      // Propagate the failure so save() leaves the previous file intact.
+      throw new Error(`${effective_status ?? 'default'}: ${error.message}`, { cause: error });
     }
   }
   return [...byId.values()];
@@ -47,7 +50,11 @@ async function allStatuses(edge, fields, limit) {
 const metrics = 'spend,impressions,reach,frequency,clicks,inline_link_clicks,cpm,cpc,ctr,actions,cost_per_action_type,video_thruplay_watched_actions,date_start,date_stop';
 const insights = (extra) => () => pages('insights', { date_preset: 'maximum', limit: 200, ...extra });
 
-await save('account.json', 'account', () => call('auth_status', {}).then((status) => ({ account: status.account, api_version: status.api_version })));
+await save('account.json', 'account', async () => {
+  const { account, api_version } = await call('auth_status', {});
+  if (!account?.id) throw new Error(account?.error ?? 'Missing account ID in the response');
+  return { account, api_version };
+});
 await save('campaigns.json', 'campaigns', () => allStatuses('campaigns', 'id,name,status,effective_status,objective,buying_type,special_ad_categories,bid_strategy,daily_budget,lifetime_budget,spend_cap,start_time,stop_time,created_time,updated_time', 100));
 await save('adsets.json', 'adsets', () => allStatuses('adsets', 'id,name,campaign_id,status,effective_status,optimization_goal,billing_event,bid_strategy,bid_amount,daily_budget,lifetime_budget,start_time,end_time,destination_type,promoted_object,targeting,attribution_spec,dsa_payor,dsa_beneficiary,created_time,updated_time', 50));
 await save('ads.json', 'ads', () => allStatuses('ads', 'id,name,campaign_id,adset_id,status,effective_status,creative{id,name},created_time,updated_time', 100));
@@ -68,3 +75,4 @@ await save('insights_account_monthly.json', 'insights_account_monthly', insights
 
 writeFileSync(path.join(out, 'summary.json'), `${JSON.stringify(summary, null, 2)}\n`);
 console.log(JSON.stringify(summary, null, 2));
+if (summary.errors.length) process.exitCode = 1;
