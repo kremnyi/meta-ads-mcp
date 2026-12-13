@@ -87,10 +87,12 @@ node scripts/backup.mjs <output-directory>
 
 This command makes a read-only export of the ad account as JSON files: campaigns, ad sets, ads, creatives, audiences, pixels, and insights. The output contains your account data. Do not put it in a public repository.
 
+If the command cannot read an export in full, it leaves that file untouched and continues with the other exports. The directory can then contain files from different runs. Check `summary.json` for this run's counts and errors. The command exits with status 1 if any export failed.
+
 ## Tests
 
 ```sh
-npm test                      # protocol and write guards; no network, no credentials
+npm test                      # protocol, write guards and backup checks (offline)
 node scripts/test.mjs --live  # read-only requests to Meta
 ```
 
